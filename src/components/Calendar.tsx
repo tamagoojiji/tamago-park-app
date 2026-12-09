@@ -6,7 +6,7 @@ import { fetchShows, type ShowData, type ShowsResult } from '../api/shows';
 import { fetchParkHours } from '../data/hours';
 import { fetchAnnualPassExcluded } from '../data/annual-pass';
 import { fetchTicketPrices, getPriceLevel, formatPrice } from '../data/tickets';
-import { AUTH_BASE, fetchAllEvents, getEventsForDate, getEventStartEndForDate, getOngoingLimitedEvents, getSingleDayEvents, hasPrivateEventOnDate, hasEventStartOrEndOnDate, hasEventOnDate, groupEventsByTheme, getUpcomingEvents, getHalloween2026Events, isHalloween2026Event, getChristmas2026Events, isChristmas2026Event, getCountdown2027Events, isCountdown2027Event, getEventTheme, type ParkEvent } from '../api/events';
+import { AUTH_BASE, fetchAllEvents, getEventsForDate, getEventStartEndForDate, getOngoingLimitedEvents, getSingleDayEvents, hasPrivateEventOnDate, hasEventStartOrEndOnDate, hasEventOnDate, groupEventsByTheme, getUpcomingEvents, getChristmas2026Events, isChristmas2026Event, getCountdown2027Events, isCountdown2027Event, getEventTheme, type ParkEvent } from '../api/events';
 import { fetchClosures, getClosuresForDate, type ClosuresData } from '../data/closures';
 import { fetchRestaurants, type RestaurantInfo } from '../api/restaurants';
 import { fetchCrowd, CROWD_LEVEL_LABEL, CROWD_LEVEL_COLOR, type CrowdDay } from '../api/crowd';
@@ -619,21 +619,23 @@ export default function Calendar({ planItems = [], onAddPlan }: CalendarProps) {
             <p className={styles.tabPlaceholder}>イベント情報はまだありません</p>
           ) : (() => {
             const dateStr = selectedDate || today;
-            const halloweenEvents = getHalloween2026Events(parkEvents);
             const christmasEvents = getChristmas2026Events(parkEvents);
             const countdownEvents = getCountdown2027Events(parkEvents);
             const startEndEvents = getEventStartEndForDate(parkEvents, dateStr);
             const ongoingEvents = getOngoingLimitedEvents(parkEvents, dateStr);
             const singleEvents = getSingleDayEvents(parkEvents, dateStr);
 
-            // 季節特設（ハロウィーン/クリスマス）に載せたイベントはテーマ別グループから外す。
+            // 季節特設（クリスマス/カウントダウン）に載せたイベントはテーマ別グループから外す。
+            // ハロウィーン特設は終了につき非表示（2026-12-09）。継続開催中の元ハロウィーン演目は通常のテーマ別グループに出る。
             // ただしハリー・ポッター系（キャッスルウォーク・マジカル・ナイト等）は「ハリー・ポッター」グループにも出す（両方表示）
-            const isSeasonalOnly = (e: ParkEvent) => (isHalloween2026Event(e) || isChristmas2026Event(e) || isCountdown2027Event(e)) && getEventTheme(e) !== 'harrypotter';
-            const allDateEvents = [...startEndEvents, ...ongoingEvents, ...singleEvents].filter(e => !isSeasonalOnly(e));
-            // 今後のイベント: ハロウィーン特設分は除外、クリスマス特設分は開始前の予告として重ねて出す（2026-09-21 ユーザー指示）
-            const upcomingEvents = getUpcomingEvents(parkEvents, today).filter(e => !allDateEvents.some(d => d.id === e.id) && !isHalloween2026Event(e));
+            const isSeasonalOnly = (e: ParkEvent) => (isChristmas2026Event(e) || isCountdown2027Event(e)) && getEventTheme(e) !== 'harrypotter';
+            // COOL JAPAN は開始前のプログラム（コナン・薬屋など）も予告としてグループ内に出す（2026-12-09 ユーザー指示）
+            const coolJapanUpcoming = getUpcomingEvents(parkEvents, dateStr).filter(e => getEventTheme(e) === 'cooljapan');
+            const allDateEvents = [...startEndEvents, ...ongoingEvents, ...singleEvents, ...coolJapanUpcoming].filter(e => !isSeasonalOnly(e));
+            // 今後のイベント: クリスマス・カウントダウン特設分は開始前の予告として重ねて出す（2026-09-21 ユーザー指示）
+            const upcomingEvents = getUpcomingEvents(parkEvents, today).filter(e => !allDateEvents.some(d => d.id === e.id));
             const movie = MOVIE_SCREENINGS[dateStr];
-            const hasContent = allDateEvents.length > 0 || upcomingEvents.length > 0 || halloweenEvents.length > 0 || christmasEvents.length > 0 || countdownEvents.length > 0 || !!movie;
+            const hasContent = allDateEvents.length > 0 || upcomingEvents.length > 0 || christmasEvents.length > 0 || countdownEvents.length > 0 || !!movie;
 
             const formatPeriod = (e: ParkEvent) => {
               const fmt = (d: string) => {
@@ -737,21 +739,6 @@ export default function Calendar({ planItems = [], onAddPlan }: CalendarProps) {
                     <div className={styles.movieBannerPlace}>📍 ニューヨーク・エリア グラマシーパーク（観覧無料・入退場自由・日本語吹替版）</div>
                   </div>
                 )}
-                {halloweenEvents.length > 0 && (
-                  <details className={`${styles.eventThemeCollapse} ${halloween ? styles.eventThemeHalloween : ''}`}>
-                    <summary className={styles.eventThemeCollapseSummary}>
-                      <span className={styles.eventThemeEmoji}>🎃</span>
-                      <span className={styles.eventThemeLabel}>
-                        2026ハロウィーンイベント
-                        <span className={styles.eventThemeSubLabel}>(ハロウィーン・ホラー・ナイト)</span>
-                      </span>
-                      <span className={styles.eventThemeCount}>{halloweenEvents.length}件</span>
-                      <span className={styles.eventThemeCollapseArrow}>▼</span>
-                    </summary>
-                    <div className={styles.eventThemeCollapseNote}>9/10(木)〜11/8(日)開催 ※一部は2027年1月まで</div>
-                    {halloweenEvents.map(renderCompactEvent)}
-                  </details>
-                )}
                 {christmasEvents.length > 0 && (
                   <details className={`${styles.eventThemeCollapse} ${styles.eventThemeChristmas}`}>
                     <summary className={styles.eventThemeCollapseSummary}>
@@ -793,6 +780,7 @@ export default function Calendar({ planItems = [], onAddPlan }: CalendarProps) {
                       <span className={styles.eventThemeCount}>{themeEvents.length}件</span>
                       <span className={styles.eventThemeCollapseArrow}>▼</span>
                     </summary>
+                    {theme.note && <div className={styles.eventThemeCollapseNote}>{theme.note}</div>}
                     {themeEvents.map(evt => {
                       // 初日・最終日 → 詳細カード
                       if (isStartEnd(evt)) {
@@ -866,7 +854,7 @@ export default function Calendar({ planItems = [], onAddPlan }: CalendarProps) {
                         );
                       }
                       // 単発イベント → シンプルカード
-                      if (isSingle(evt)) {
+                      if (isSingle(evt) && evt.date <= dateStr) {
                         return (
                           <div key={evt.id} className={styles.eventCard}>
                             <div className={styles.eventCardHeader}>
@@ -889,7 +877,7 @@ export default function Calendar({ planItems = [], onAddPlan }: CalendarProps) {
                             {evt.official_url && (
                               <a href={evt.official_url} target="_blank" rel="noopener noreferrer" className={styles.officialBadge} onClick={e => e.stopPropagation()}>(公式)</a>
                             )}
-                            <span className={styles.eventCompactDate}>{formatEndDate(evt)}</span>
+                            <span className={styles.eventCompactDate}>{evt.date > dateStr ? formatPeriod(evt) : formatEndDate(evt)}</span>
                           </summary>
                           <div className={styles.eventDetailGrid}>
                             <div className={styles.eventDetailRow}>
