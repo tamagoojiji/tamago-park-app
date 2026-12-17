@@ -30,7 +30,8 @@ export interface SurveyFormData {
   express_pass: string;            // Q9
 
   // Step 4: スケジュール (Q10削除)
-  lineup_time: string;             // Q11
+  lineup_time: string;             // Q11（集計・シート用の文字列。送信時に lineup_times から作る）
+  lineup_times: string[];          // Q11: 来園日ごとの回答（visit_dates と同じ並び）
   end_time: string;                // Q12
 
   // Step 5: キャラ・アトラクション
@@ -103,6 +104,7 @@ export const INITIAL_SURVEY: SurveyFormData = {
   tickets: [],
   express_pass: '',
   lineup_time: '',
+  lineup_times: [],
   end_time: '',
   favorite_characters: [],
   main_activities: [],

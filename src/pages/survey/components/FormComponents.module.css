@@ -166,6 +166,11 @@
   transform: none;
 }
 
+/* 複数行バッジ（休止期間など）は名前の下の行へ送り、名前を1文字だけ折り返させない */
+.checkLabelWrap {
+  flex-wrap: wrap;
+}
+
 /* バッジ */
 .badge {
   font-size: var(--text-xxs);

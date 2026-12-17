@@ -32,7 +32,11 @@ export default function StepBasicInfo({ data, onChange }: Props) {
   };
 
   const removeDate = (index: number) => {
-    onChange({ visit_dates: data.visit_dates.filter((_, i) => i !== index) });
+    onChange({
+      visit_dates: data.visit_dates.filter((_, i) => i !== index),
+      // Q11 の日ごとの回答も同じ並びで詰める
+      lineup_times: data.lineup_times.filter((_, i) => i !== index),
+    });
   };
 
   return (

@@ -146,7 +146,7 @@ export function MultiSelect({ name, options, values, onChange }: MultiSelectProp
             />
             <label
               htmlFor={`${name}-${opt.value}`}
-              className={`${styles.checkLabel} ${opt.disabled ? styles.checkLabelDisabled : ''} ${opt.image ? styles.checkLabelWithImage : ''}`}
+              className={`${styles.checkLabel} ${opt.disabled ? styles.checkLabelDisabled : ''} ${opt.image ? styles.checkLabelWithImage : ''} ${!opt.image && opt.badge?.includes('\n') ? styles.checkLabelWrap : ''}`}
             >
               <span className={styles.checkBox}>✓</span>
               {opt.image && (

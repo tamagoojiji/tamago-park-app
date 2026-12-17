@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../contexts/auth';
 import type { SurveyFormData } from '../../types/survey';
@@ -8,8 +8,9 @@ import { fetchParkHours } from '../../data/hours';
 import { fetchClosures, getClosuresForDate } from '../../data/closures';
 import type { ShowData } from '../../api/shows';
 import { fetchShows, findShow, pickFallbackDate } from '../../api/shows';
-import { HALLOWEEN_EVENT_OPTIONS } from '../../data/survey-options';
+import { activeLimitedEventGroups, normalizeSeasonalEvents } from '../../data/survey-options';
 import { submitSurvey, getSurvey, updateSurvey } from '../../api/survey';
+import { seedLineupTimes, alignLineupTimes, summarizeLineupTimes } from './utils/lineupTime';
 
 import ProgressBar from './components/ProgressBar';
 import StepBasicInfo from './steps/StepBasicInfo';
@@ -58,7 +59,7 @@ export default function SurveyPage() {
             parsed.child_heights = [];
           }
         }
-        return { ...INITIAL_SURVEY, ...parsed };
+        return seedLineupTimes({ ...INITIAL_SURVEY, ...parsed });
       } catch { /* ignore */ }
     }
     return { ...INITIAL_SURVEY };
@@ -71,7 +72,7 @@ export default function SurveyPage() {
     if (!editSurveyId || !token) return;
     getSurvey(token, Number(editSurveyId))
       .then((res) => {
-        setFormData({ ...INITIAL_SURVEY, ...res.answers } as SurveyFormData);
+        setFormData(seedLineupTimes({ ...INITIAL_SURVEY, ...res.answers } as SurveyFormData));
       })
       .catch((e) => {
         setError(e instanceof Error ? e.message : '回答の取得に失敗しました');
@@ -92,6 +93,10 @@ export default function SurveyPage() {
 
   // 初日の日付を取得（データfetchに使用）
   const primaryDate = formData.visit_dates.length > 0 ? formData.visit_dates[0].date : '';
+
+  // 入力済みの来園日すべて（期間限定イベントの出し分けに使用）
+  const visitDatesJoined = formData.visit_dates.map((v) => v.date).filter(Boolean).join(',');
+  const visitDateList = useMemo(() => (visitDatesJoined ? visitDatesJoined.split(',') : []), [visitDatesJoined]);
 
   // 来園日が変わったらデータをfetch
   useEffect(() => {
@@ -152,11 +157,22 @@ export default function SurveyPage() {
       }
       enriched.park_hours = parkHoursMap;
 
+      // Q11: 既存の集計・シートが読む lineup_time（文字列）は従来どおり送る。日ごとの内訳は複数日のときだけ付ける
+      enriched.lineup_time = summarizeLineupTimes(formData.visit_dates, formData.lineup_times);
+      if (formData.visit_dates.length > 1) {
+        enriched.lineup_times = alignLineupTimes(formData.visit_dates, formData.lineup_times);
+      } else {
+        delete enriched.lineup_times;
+      }
+
       // 選択したショー・季節イベントに、shows APIから取得した時間を紐づけ
       // 個別ショー単位で当日データを探し、見つからない場合のみ同曜日の直近公開日をフォールバック参照し「(未定)」フラグを付与
       const showTimes: Record<string, string> = {};
       const showTimesFallback: Record<string, boolean> = {};
-      const selectedShows = [...formData.shows, ...formData.seasonal_events];
+      // 来園日を変えて対象外になった期間限定イベントの選択は送らない
+      const seasonalEvents = normalizeSeasonalEvents(formData.seasonal_events, visitDateList);
+      enriched.seasonal_events = seasonalEvents;
+      const selectedShows = [...formData.shows, ...seasonalEvents];
       if (selectedShows.length > 0 && primaryDate) {
         const primary = await fetchShows(primaryDate);
         const fallbackDate = pickFallbackDate(primary.availableDates, primaryDate, parkHoursData);
@@ -191,10 +207,11 @@ export default function SurveyPage() {
           }
         }
       }
-      // 公式時刻表に無いハロウィーン項目は固定表記で補完
+      // 公式時刻表に無い期間限定イベントは固定表記で補完
+      const limitedOptions = activeLimitedEventGroups(visitDateList, '').flatMap((g) => g.options);
       for (const name of selectedShows) {
         if (showTimes[name]) continue;
-        const fixed = HALLOWEEN_EVENT_OPTIONS.find((o) => o.name === name)?.time;
+        const fixed = limitedOptions.find((o) => o.name === name)?.time;
         if (fixed) showTimes[name] = fixed;
       }
 
@@ -229,15 +246,17 @@ export default function SurveyPage() {
       case 3:
         return <StepSchedule data={formData} onChange={handleChange} />;
       case 4:
-        return <StepAttractions data={formData} onChange={handleChange} closures={closures} />;
+        return <StepAttractions data={formData} onChange={handleChange} closures={closures} visitDate={primaryDate} />;
       case 5:
         return (
           <StepEntertainment
             data={formData}
             onChange={handleChange}
             shows={shows}
+            closures={closures}
             showsLoaded={showsLoaded}
             visitDate={primaryDate}
+            visitDates={visitDateList}
           />
         );
       case 6:

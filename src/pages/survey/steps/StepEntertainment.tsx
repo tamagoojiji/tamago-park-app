@@ -1,16 +1,19 @@
 import { useMemo } from 'react';
 import type { SurveyFormData } from '../../../types/survey';
 import { findShow, type ShowData } from '../../../api/shows';
+import { findClosure, formatClosureBadge, type ClosureEntry } from '../../../data/closures';
 import QuestionCard from '../components/QuestionCard';
 import { MultiSelect, type MultiSelectOption } from '../components/FormComponents';
 import {
   SHOW_OPTIONS,
   SEASONAL_SHOW_OPTIONS,
   GREETING_OPTIONS,
-  HALLOWEEN_EVENT_OPTIONS,
+  isSeasonalShowOn,
+  LIMITED_EVENT_GROUPS,
   HALLOWEEN_GREETING,
   HALLOWEEN_PERIOD,
-  activeHalloweenOptions,
+  activeLimitedEventGroups,
+  todayJst,
 } from '../../../data/survey-options';
 
 interface Props {
@@ -19,6 +22,8 @@ interface Props {
   shows: ShowData[];
   showsLoaded: boolean;
   visitDate: string;
+  visitDates: string[];
+  closures: ClosureEntry[];
 }
 
 // 常設ショー名のセット（部分一致判定用）
@@ -35,26 +40,34 @@ function isPermanent(showName: string): boolean {
   return false;
 }
 
-// ハロウィーン限定イベント名のセット（通常リストとの二重表示防止・選択値の振り分け用）
-const HALLOWEEN_NAMES = new Set<string>(HALLOWEEN_EVENT_OPTIONS.map((o) => o.name));
+// 期間限定イベント（Q19）の項目名のセット（Q18 との二重表示防止用）
+const LIMITED_NAMES = new Set<string>(LIMITED_EVENT_GROUPS.flatMap((g) => g.options.map((o) => o.name)));
 
-function isHalloween(showName: string): boolean {
-  if (HALLOWEEN_NAMES.has(showName)) return true;
+function isLimitedEvent(showName: string): boolean {
+  if (LIMITED_NAMES.has(showName)) return true;
   if (showName.includes(HALLOWEEN_GREETING) || HALLOWEEN_GREETING.includes(showName)) return true;
-  for (const hw of HALLOWEEN_NAMES) {
-    if (showName.includes(hw) || hw.includes(showName)) return true;
+  for (const n of LIMITED_NAMES) {
+    if (showName.includes(n) || n.includes(showName)) return true;
   }
   return false;
 }
 
-export default function StepEntertainment({ data, onChange, shows, showsLoaded, visitDate }: Props) {
-  const halloween = useMemo(() => activeHalloweenOptions(visitDate), [visitDate]);
+// 休止中のショーは期間つきバッジでグレーアウト（公演なし判定より優先）
+function closedOption(closures: ClosureEntry[], name: string, visitDate: string): MultiSelectOption | undefined {
+  const closure = findClosure(closures, name);
+  if (!closure) return undefined;
+  return { value: name, disabled: true, badge: formatClosureBadge(closure, visitDate), badgeType: 'closed' };
+}
+
+export default function StepEntertainment({ data, onChange, shows, showsLoaded, visitDate, visitDates, closures }: Props) {
+  const today = todayJst();
+  const limitedGroups = useMemo(() => activeLimitedEventGroups(visitDates, today), [visitDates, today]);
   // 常設ショー選択肢にステータスバッジを付与
   const showOptions: MultiSelectOption[] = useMemo(() => {
-    if (shows.length === 0) return SHOW_OPTIONS.map((name) => ({ value: name }));
-
-    return SHOW_OPTIONS.map((name) => {
-      if (API_EXEMPT_SHOWS.has(name)) return { value: name };
+    return SHOW_OPTIONS.map((name): MultiSelectOption => {
+      const closed = closedOption(closures, name, visitDate);
+      if (closed) return closed;
+      if (shows.length === 0 || API_EXEMPT_SHOWS.has(name)) return { value: name };
       const isActive = shows.some(s => s.name.includes(name) || name.includes(s.name));
       return {
         value: name,
@@ -62,17 +75,20 @@ export default function StepEntertainment({ data, onChange, shows, showsLoaded, 
         badgeType: isActive ? undefined : 'closed' as const,
       };
     });
-  }, [shows]);
+  }, [shows, closures, visitDate]);
 
   // 季節・期間限定ショー
   const seasonalOptions: MultiSelectOption[] = useMemo(() => {
     const apiOnlyShows = shows
-      .filter((s) => !isPermanent(s.name) && !isHalloween(s.name) && !SEASONAL_SHOW_OPTIONS.some(opt => s.name.includes(opt) || opt.includes(s.name)))
+      .filter((s) => !isPermanent(s.name) && !isLimitedEvent(s.name) && !SEASONAL_SHOW_OPTIONS.some(opt => s.name.includes(opt) || opt.includes(s.name)))
       .map((s) => s.name);
 
-    const allNames = [...SEASONAL_SHOW_OPTIONS, ...apiOnlyShows];
+    // 終了日が決まっている項目は、来園日がすべて終了後 or 今日が終了日を過ぎたら出さない
+    const allNames = [...SEASONAL_SHOW_OPTIONS.filter((name) => isSeasonalShowOn(name, visitDates, today)), ...apiOnlyShows];
 
     return allNames.map((name): MultiSelectOption => {
+      const closed = closedOption(closures, name, visitDate);
+      if (closed) return closed;
       if (!showsLoaded || shows.length === 0) return { value: name };
       const baseName = name.replace(/（[^）]+）$/, '');
       const isActive = shows.some(s => s.name.includes(baseName) || baseName.includes(s.name));
@@ -82,22 +98,24 @@ export default function StepEntertainment({ data, onChange, shows, showsLoaded, 
         badgeType: isActive ? undefined : 'closed' as const,
       };
     });
-  }, [shows, showsLoaded]);
+  }, [shows, showsLoaded, closures, visitDate, visitDates, today]);
 
-  // ハロウィーン限定: 年齢制限バッジ優先、timetable掲載対象のみ公演なし判定
-  const halloweenOptions: MultiSelectOption[] = useMemo(() => {
-    return halloween.map((o): MultiSelectOption => {
-      if (o.age) return { value: o.name, label: o.label, badge: o.age, badgeType: 'height' as const };
-      if (!o.timetable || !showsLoaded || shows.length === 0) return { value: o.name, label: o.label };
-      const isActive = !!findShow(shows, o.name);
-      return {
-        value: o.name,
-        label: o.label,
-        badge: isActive ? undefined : 'この日は公演なし',
-        badgeType: isActive ? undefined : 'closed' as const,
-      };
-    });
-  }, [halloween, shows, showsLoaded]);
+  // 期間限定イベント: 休止 > 補足バッジ（年齢制限・別途チケット）> 公演なし判定（timetable 掲載対象のみ）
+  const limitedOptions = useMemo(() => {
+    return limitedGroups.map((g) => ({
+      ...g,
+      multiOptions: g.options.map((o): MultiSelectOption => {
+        const base = { value: o.name, label: o.label };
+        if (o.paused && o.pause) {
+          return { ...base, disabled: true, badge: formatClosureBadge(o.pause, visitDate), badgeType: 'closed' };
+        }
+        if (o.note) return { ...base, badge: o.note, badgeType: 'height' };
+        if (!o.timetable || !showsLoaded || shows.length === 0) return base;
+        const isActive = !!findShow(shows, o.name);
+        return { ...base, badge: isActive ? undefined : 'この日は公演なし', badgeType: isActive ? undefined : 'closed' };
+      }),
+    }));
+  }, [limitedGroups, shows, showsLoaded, visitDate]);
 
   // グリーティング: ハロウィーン期間中はミニオンの直後にベロウィーンを挿入
   const greetingOptions: MultiSelectOption[] = useMemo(() => {
@@ -140,20 +158,23 @@ export default function StepEntertainment({ data, onChange, shows, showsLoaded, 
         />
       </QuestionCard>
 
-      {halloween.length > 0 && (
-        <QuestionCard label="Q19. ハロウィーン・ホラー・ナイトのイベントは参加したい？（9/11〜11/8）">
+      {limitedOptions.map((g, i) => (
+        <QuestionCard
+          key={g.id}
+          label={`Q19${limitedOptions.length > 1 ? `-${i + 1}` : ''}. ${g.question}`}
+        >
           <MultiSelect
-            name="seasonal_events_halloween"
-            options={halloweenOptions}
+            name={`seasonal_events_${g.id}`}
+            options={g.multiOptions}
             values={data.seasonal_events}
             onChange={(v) => {
-              const nonHalloween = data.seasonal_events.filter(e => !HALLOWEEN_NAMES.has(e));
-              const halloweenSelected = v.filter(e => HALLOWEEN_NAMES.has(e));
-              onChange({ seasonal_events: [...nonHalloween, ...halloweenSelected] });
+              const others = data.seasonal_events.filter((e) => !g.names.has(e));
+              const selected = v.filter((e) => g.names.has(e));
+              onChange({ seasonal_events: [...others, ...selected] });
             }}
           />
         </QuestionCard>
-      )}
+      ))}
 
       <QuestionCard label="Q20. グリーティングは参加したい？">
         <MultiSelect

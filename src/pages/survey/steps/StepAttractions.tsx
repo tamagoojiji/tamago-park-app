@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import type { SurveyFormData } from '../../../types/survey';
-import type { ClosureEntry } from '../../../data/closures';
+import { findClosure, formatClosureBadge, type ClosureEntry } from '../../../data/closures';
 import type { HeightRestriction } from '../../../data/height-restrictions';
 import { heightRestrictions } from '../../../data/height-restrictions';
 import QuestionCard from '../components/QuestionCard';
@@ -18,10 +18,8 @@ interface Props {
   data: SurveyFormData;
   onChange: (patch: Partial<SurveyFormData>) => void;
   closures: ClosureEntry[];
+  visitDate: string;
 }
-
-// 商標記号・空白の差を吸収して名称を比較する（closures.json は™なし表記）
-const normName = (s: string) => s.replace(/[™®\s]/g, '');
 
 // アトラクションの身長制限を取得
 function getRestriction(name: string): HeightRestriction | undefined {
@@ -30,20 +28,16 @@ function getRestriction(name: string): HeightRestriction | undefined {
   );
 }
 
-export default function StepAttractions({ data, onChange, closures }: Props) {
+export default function StepAttractions({ data, onChange, closures, visitDate }: Props) {
   const today = new Date().toISOString().slice(0, 10);
   const thrillOptions = useMemo(() => applySeasonalVariants(THRILL_ATTRACTION_OPTIONS, today), [today]);
   const kidsOptions = useMemo(() => applySeasonalVariants(KIDS_ATTRACTION_OPTIONS, today), [today]);
 
-  const closedNames = useMemo(
-    () => new Set(closures.map((c) => normName(c.name))),
-    [closures]
-  );
-
   // アトラクション選択肢にバッジを付与（休止中は一番下へ）
   const buildOptions = (opts: readonly string[], showYoyakunori = false, useWithAdult = false): MultiSelectOption[] => {
     const mapped = opts.map((name) => {
-      const isClosed = closedNames.has(normName(name));
+      const closure = findClosure(closures, name);
+      const isClosed = !!closure;
       const restriction = getRestriction(name);
       const isYoyakunori = showYoyakunori && YOYAKUNORI_ATTRACTIONS.has(name);
       const displayLabel = isYoyakunori ? `${name}（よやくのり対象）` : name;
@@ -67,7 +61,7 @@ export default function StepAttractions({ data, onChange, closures }: Props) {
         value: name,
         label: displayLabel,
         disabled: isClosed,
-        badge: isClosed ? '休止中' : heightBadge,
+        badge: closure ? formatClosureBadge(closure, visitDate) : heightBadge,
         badgeType: isClosed ? 'closed' as const : heightBadge ? 'active' as const : undefined,
         image: restriction?.image,
       };
